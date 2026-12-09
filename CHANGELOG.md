@@ -1,6 +1,13 @@
 # Data Engineers Snowflake DataOps Utils Project Changelog
 This file contains the changelog for the Data Engineers Snowflake DataOps Utils project, detailing updates, fixes, and enhancements made to the project over time.
 
+## v2.0.1 - 2026-12-09 - Fix NUMBER default-precision false mismatch in clean_functions
+
+### Fixed
+- Fixed `extract_param_type` (used by `has_matching_nodes`/`clean_functions`) never matching a parameter explicitly declared with NUMBER/DECIMAL/NUMERIC's default precision and scale, `(38, 0)` - Snowflake elides that specific default from `information_schema.{functions,procedures}.argument_signature`, reporting bare `NUMBER` back instead of `NUMBER(38,0)`. A dbt `stored_procedure`/UDF model whose `meta.parameters` wrote out `NUMBER(38,0)` explicitly (e.g. copied from a `DESCRIBE`/`GET_DDL` output) therefore never matched the live signature on either the literal or types-only comparison, so `clean_functions` treated the object as orphaned and dropped it on `on-run-end` on *every single run* - immediately after that same run had just (re)created it, since the hook runs after the build step. Confirmed live: a procedure repeatedly created then dropped ~15-30 seconds later across many consecutive days of runs, left missing after whichever run happened to not rebuild it.
+- Added `normalize_param_type` helper (`macros/clean/_helpers.sql`) which collapses `number(38,0)`/`decimal(38,0)`/`numeric(38,0)` (with or without a space after the comma) to bare `number`; `extract_param_type` now runs its result through it before returning, so both call sites (`clean_functions`, `has_matching_nodes`) get the normalization automatically. A genuinely different precision (e.g. `NUMBER(15, 2)`) is left untouched.
+- Added regression coverage in `integration_tests/macros/test_has_matching_nodes.sql` (tests 23-25) for the default-precision match, the full-signature-with-names variant, and the negative case confirming a non-default precision is still compared exactly.
+
 ## v2.0.0 - 2026-11-25 - package move to dbt_monitorial_snowflake_cortex
 
 ### Added
