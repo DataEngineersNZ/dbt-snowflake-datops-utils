@@ -81,14 +81,13 @@
 {% macro normalize_param_type(type_str) %}
     {%- set normalized = (type_str | default('', true)) | lower | trim -%}
     {%- set compact = normalized | replace(' ', '') -%}
-    {%- set default_numeric_bases = ['number', 'decimal', 'numeric'] -%}
-    {%- set is_default_precision = false -%}
-    {%- for base in default_numeric_bases -%}
-        {%- if compact in [base, base ~ '(38)', base ~ '(38,0)'] -%}
-            {%- set is_default_precision = true -%}
-        {%- endif -%}
+    {%- set default_precision_forms = [] -%}
+    {%- for base in ['number', 'decimal', 'numeric'] -%}
+        {%- do default_precision_forms.append(base) -%}
+        {%- do default_precision_forms.append(base ~ '(38)') -%}
+        {%- do default_precision_forms.append(base ~ '(38,0)') -%}
     {%- endfor -%}
-    {%- if is_default_precision -%}
+    {%- if compact in default_precision_forms -%}
         {{ return('number') }}
     {%- else -%}
         {{ return(normalized) }}
