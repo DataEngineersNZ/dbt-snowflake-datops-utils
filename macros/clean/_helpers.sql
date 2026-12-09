@@ -59,6 +59,33 @@
 {% endmacro %}
 
 
+{# ── normalize_param_type ──
+   Snowflake elides a NUMBER-family parameter's precision/scale from
+   information_schema.{functions,procedures}.argument_signature when it is
+   the default (38, 0) -- a parameter declared NUMBER(38,0) (or its
+   DECIMAL/NUMERIC synonyms, which Snowflake stores canonically as NUMBER)
+   is reported back as bare NUMBER, not NUMBER(38,0). Without normalizing
+   this, a dbt config that explicitly writes the default precision (e.g.
+   copied from a DESCRIBE/GET_DDL output) never matches the live Snowflake
+   signature, and clean_functions treats the object as orphaned and drops
+   it on every single run even though nothing actually changed.
+   Collapse that one specific default form (on either side, with or
+   without a space after the comma) to bare "number" before comparing. #}
+{% macro normalize_param_type(type_str) %}
+    {%- set normalized = (type_str | default('', true)) | lower | trim -%}
+    {%- set default_precision_forms = [
+        'number(38,0)', 'number(38, 0)',
+        'decimal(38,0)', 'decimal(38, 0)',
+        'numeric(38,0)', 'numeric(38, 0)'
+    ] -%}
+    {%- if normalized in default_precision_forms -%}
+        {{ return('number') }}
+    {%- else -%}
+        {{ return(normalized) }}
+    {%- endif -%}
+{% endmacro %}
+
+
 {# ── extract_param_type ──
    Given a single parameter string such as:
      "target_timezone varchar default 'Pacific/Auckland'"
@@ -72,7 +99,11 @@
      2. If only one token -> it IS the type (Snowflake type-only format).
      3. If two or more -> first token is the param name.
         Everything from the second token up to (but not including) "default" is the type.
-   This handles multi-word / parenthesised types correctly. #}
+   This handles multi-word / parenthesised types correctly.
+
+   The extracted type is passed through normalize_param_type before being
+   returned, so callers always get a comparison-ready value and don't need
+   to remember to normalize it themselves. #}
 {% macro extract_param_type(param_str) %}
     {% set cleaned = dbt_dataengineers_utils.collapse_whitespace(param_str) %}
     {% set parts = cleaned.split(' ') %}
@@ -81,7 +112,7 @@
         {{ return('') }}
     {% elif parts | length == 1 %}
         {# Type-only (no param name) #}
-        {{ return(parts[0]) }}
+        {{ return(dbt_dataengineers_utils.normalize_param_type(parts[0])) }}
     {% else %}
         {# If the first token contains '(' it is a type with precision (e.g. "number(15, 2)")
            not a param name, so reassemble all tokens as the type. #}
@@ -89,23 +120,23 @@
             {% set type_parts = [] %}
             {% for token in parts %}
                 {% if token | lower == 'default' %}
-                    {{ return(type_parts | join(' ')) }}
+                    {{ return(dbt_dataengineers_utils.normalize_param_type(type_parts | join(' '))) }}
                 {% else %}
                     {% do type_parts.append(token) %}
                 {% endif %}
             {% endfor %}
-            {{ return(type_parts | join(' ')) }}
+            {{ return(dbt_dataengineers_utils.normalize_param_type(type_parts | join(' '))) }}
         {% else %}
             {# First token is the param name; collect type tokens until we hit "default" #}
             {% set type_parts = [] %}
             {% for token in parts[1:] %}
                 {% if token | lower == 'default' %}
-                    {{ return(type_parts | join(' ')) }}
+                    {{ return(dbt_dataengineers_utils.normalize_param_type(type_parts | join(' '))) }}
                 {% else %}
                     {% do type_parts.append(token) %}
                 {% endif %}
             {% endfor %}
-            {{ return(type_parts | join(' ')) }}
+            {{ return(dbt_dataengineers_utils.normalize_param_type(type_parts | join(' '))) }}
         {% endif %}
     {% endif %}
 {% endmacro %}

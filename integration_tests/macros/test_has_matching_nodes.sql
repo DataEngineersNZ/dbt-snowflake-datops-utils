@@ -129,7 +129,31 @@
         }
     } %}
 
-    {% set all_nodes = [node_simple, node_meta_params, node_override, node_no_params, node_string_type, node_newline_params, node_default_param, node_multi_default, node_multiline_default, node_direct_multiline, node_compound_types, node_extreme_ws] %}
+    {# 13. Procedure with explicit default-precision NUMBER(38,0) params, mirroring a
+       real stored_procedure config (e.g. "FL_LIMIT NUMBER(38,0) DEFAULT 5") - Snowflake
+       elides the default precision/scale and reports bare NUMBER in
+       argument_signature, so this must still match. #}
+    {% set node_default_number_precision = {
+        "schema": "ai",
+        "name": "product_search",
+        "config": {
+            "meta": {
+                "parameters": "search_query VARCHAR, fl_limit NUMBER(38,0) DEFAULT 5, cos_thresh FLOAT DEFAULT 0.25"
+            }
+        }
+    } %}
+
+    {# 14. Function with a non-default NUMBER precision, to confirm normalization is
+       scoped to exactly (38,0) and does not collapse genuinely different precisions. #}
+    {% set node_non_default_number_precision = {
+        "schema": "analytics",
+        "name": "my_precise_func",
+        "config": {
+            "parameters": "p_amount NUMBER(15, 2)"
+        }
+    } %}
+
+    {% set all_nodes = [node_simple, node_meta_params, node_override, node_no_params, node_string_type, node_newline_params, node_default_param, node_multi_default, node_multiline_default, node_direct_multiline, node_compound_types, node_extreme_ws, node_default_number_precision, node_non_default_number_precision] %}
 
     {# ── Test 1: Match by name with direct config.parameters ── #}
     {% set result = dbt_dataengineers_utils.has_matching_nodes(
@@ -308,6 +332,39 @@
         {% do failures.append("Test 22 FAILED: extreme whitespace full signature match expected true, got " ~ result) %}
     {% endif %}
 
+    {# ── Test 23: default-precision NUMBER(38,0) in dbt config matches Snowflake's
+       bare NUMBER signature (the real product_search regression) ── #}
+    {% set result = dbt_dataengineers_utils.has_matching_nodes(
+        all_nodes, "name", "AI", "PRODUCT_SEARCH", "(VARCHAR, NUMBER, FLOAT)"
+    ) %}
+    {% if result != true %}
+        {% do failures.append("Test 23 FAILED: NUMBER(38,0) vs bare NUMBER type-only match expected true, got " ~ result) %}
+    {% endif %}
+
+    {# ── Test 24: default-precision NUMBER(38,0) also matches when Snowflake's
+       signature happens to include the param names (no DEFAULT clause) ── #}
+    {% set result = dbt_dataengineers_utils.has_matching_nodes(
+        all_nodes, "name", "AI", "PRODUCT_SEARCH", "(search_query varchar, fl_limit number, cos_thresh float)"
+    ) %}
+    {% if result != true %}
+        {% do failures.append("Test 24 FAILED: NUMBER(38,0) vs bare NUMBER full signature match expected true, got " ~ result) %}
+    {% endif %}
+
+    {# ── Test 25: a genuinely different NUMBER precision must NOT be collapsed to
+       bare NUMBER - normalization is scoped to exactly (38,0) ── #}
+    {% set result = dbt_dataengineers_utils.has_matching_nodes(
+        all_nodes, "name", "ANALYTICS", "MY_PRECISE_FUNC", "(NUMBER)"
+    ) %}
+    {% if result != false %}
+        {% do failures.append("Test 25 FAILED: NUMBER(15,2) must not match bare NUMBER, expected false, got " ~ result) %}
+    {% endif %}
+    {% set result = dbt_dataengineers_utils.has_matching_nodes(
+        all_nodes, "name", "ANALYTICS", "MY_PRECISE_FUNC", "(NUMBER(15, 2))"
+    ) %}
+    {% if result != true %}
+        {% do failures.append("Test 25b FAILED: NUMBER(15,2) exact match expected true, got " ~ result) %}
+    {% endif %}
+
     {# ── Report results ── #}
     {% if failures | length > 0 %}
         {% for f in failures %}
@@ -315,6 +372,6 @@
         {% endfor %}
         {{ exceptions.raise_compiler_error("has_matching_nodes: " ~ (failures | length) ~ " test(s) failed. See log above.") }}
     {% else %}
-        {% do log("has_matching_nodes: all 22 tests passed", info=True) %}
+        {% do log("has_matching_nodes: all 25 tests passed", info=True) %}
     {% endif %}
 {% endmacro %}
