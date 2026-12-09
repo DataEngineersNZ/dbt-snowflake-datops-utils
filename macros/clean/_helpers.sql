@@ -62,23 +62,33 @@
 {# ── normalize_param_type ──
    Snowflake elides a NUMBER-family parameter's precision/scale from
    information_schema.{functions,procedures}.argument_signature when it is
-   the default (38, 0) -- a parameter declared NUMBER(38,0) (or its
-   DECIMAL/NUMERIC synonyms, which Snowflake stores canonically as NUMBER)
-   is reported back as bare NUMBER, not NUMBER(38,0). Without normalizing
-   this, a dbt config that explicitly writes the default precision (e.g.
-   copied from a DESCRIBE/GET_DDL output) never matches the live Snowflake
-   signature, and clean_functions treats the object as orphaned and drops
-   it on every single run even though nothing actually changed.
-   Collapse that one specific default form (on either side, with or
-   without a space after the comma) to bare "number" before comparing. #}
+   the default (38, 0) -- a parameter declared NUMBER(38,0), the
+   single-argument form NUMBER(38) (scale implied 0), or the bare alias
+   NUMBER/DECIMAL/NUMERIC (DECIMAL and NUMERIC are synonyms for NUMBER(38,0)
+   when no precision is given at all) is reported back as bare NUMBER, not
+   the form it was declared with. Without normalizing this, a dbt config
+   that explicitly writes out the default precision (e.g. copied from a
+   DESCRIBE/GET_DDL output) never matches the live Snowflake signature, and
+   clean_functions treats the object as orphaned and drops it on every
+   single run even though nothing actually changed.
+
+   Internal whitespace (e.g. "NUMBER( 38 , 0 )") is stripped entirely before
+   checking for one of these default forms, so spacing variations don't
+   cause a false mismatch either. Collapse any of them to bare "number"
+   before comparing; every other type (including a genuinely different
+   NUMBER precision/scale such as NUMBER(15, 2)) is returned unchanged
+   (lowercased and trimmed only, whitespace preserved). #}
 {% macro normalize_param_type(type_str) %}
     {%- set normalized = (type_str | default('', true)) | lower | trim -%}
-    {%- set default_precision_forms = [
-        'number(38,0)', 'number(38, 0)',
-        'decimal(38,0)', 'decimal(38, 0)',
-        'numeric(38,0)', 'numeric(38, 0)'
-    ] -%}
-    {%- if normalized in default_precision_forms -%}
+    {%- set compact = normalized | replace(' ', '') -%}
+    {%- set default_numeric_bases = ['number', 'decimal', 'numeric'] -%}
+    {%- set is_default_precision = false -%}
+    {%- for base in default_numeric_bases -%}
+        {%- if compact in [base, base ~ '(38)', base ~ '(38,0)'] -%}
+            {%- set is_default_precision = true -%}
+        {%- endif -%}
+    {%- endfor -%}
+    {%- if is_default_precision -%}
         {{ return('number') }}
     {%- else -%}
         {{ return(normalized) }}

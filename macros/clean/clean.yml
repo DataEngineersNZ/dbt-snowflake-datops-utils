@@ -159,3 +159,33 @@ macros:
       - name: dry_run
         type: boolean
         description: specifies if the macro should run in dry run mode
+
+  - name: extract_param_type
+    description: |
+      Extracts the type portion from a single parameter string (e.g. "p_amount number(15, 2) default 0" -> "number(15, 2)"),
+      stripping the parameter name and any DEFAULT clause. Handles type-only Snowflake-signature input (no name) as well.
+      The extracted type is passed through normalize_param_type before being returned, so a parameter explicitly
+      declared with NUMBER/DECIMAL/NUMERIC's default precision and scale (38, 0) - including the bare-alias and
+      single-argument-precision spellings, and whitespace variants such as "NUMBER( 38, 0 )" - compares equal to
+      Snowflake's elided bare NUMBER signature, rather than appearing to mismatch.
+    docs:
+      show: false
+    arguments:
+      - name: param_str
+        type: string
+        description: a single parameter declaration, with or without a parameter name and DEFAULT clause
+
+  - name: normalize_param_type
+    description: |
+      Canonicalizes a single extracted parameter type for signature comparison. Snowflake elides a NUMBER-family
+      parameter's precision/scale from information_schema.{functions,procedures}.argument_signature when it is the
+      default (38, 0) - a parameter declared NUMBER(38,0), NUMBER(38), or bare NUMBER/DECIMAL/NUMERIC (DECIMAL and
+      NUMERIC are synonyms for NUMBER(38,0) when no precision is given) is reported back as bare NUMBER. Internal
+      whitespace (e.g. "NUMBER( 38 , 0 )") is ignored when checking for this specific default form. Any other type,
+      including a genuinely different NUMBER precision/scale, is returned unchanged (lowercased and trimmed only).
+    docs:
+      show: false
+    arguments:
+      - name: type_str
+        type: string
+        description: a single already-extracted type string (no parameter name or DEFAULT clause), or none/empty

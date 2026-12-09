@@ -153,7 +153,28 @@
         }
     } %}
 
-    {% set all_nodes = [node_simple, node_meta_params, node_override, node_no_params, node_string_type, node_newline_params, node_default_param, node_multi_default, node_multiline_default, node_direct_multiline, node_compound_types, node_extreme_ws, node_default_number_precision, node_non_default_number_precision] %}
+    {# 15. Procedure using other default-precision spellings Snowflake also elides:
+       the single-argument form NUMBER(38) (scale implied 0), and the bare
+       DECIMAL/NUMERIC aliases (synonyms for NUMBER(38,0) with no precision given). #}
+    {% set node_default_numeric_synonyms = {
+        "schema": "analytics",
+        "name": "my_synonym_func",
+        "config": {
+            "parameters": "p_a NUMBER(38), p_b DECIMAL, p_c NUMERIC"
+        }
+    } %}
+
+    {# 16. Procedure with internal whitespace inside the precision parentheses
+       (e.g. "NUMBER( 38 , 0 )"), to confirm normalization is whitespace-insensitive. #}
+    {% set node_whitespace_in_precision = {
+        "schema": "analytics",
+        "name": "my_whitespace_precision_func",
+        "config": {
+            "parameters": "p_a NUMBER( 38 , 0 )"
+        }
+    } %}
+
+    {% set all_nodes = [node_simple, node_meta_params, node_override, node_no_params, node_string_type, node_newline_params, node_default_param, node_multi_default, node_multiline_default, node_direct_multiline, node_compound_types, node_extreme_ws, node_default_number_precision, node_non_default_number_precision, node_default_numeric_synonyms, node_whitespace_in_precision] %}
 
     {# ── Test 1: Match by name with direct config.parameters ── #}
     {% set result = dbt_dataengineers_utils.has_matching_nodes(
@@ -365,6 +386,24 @@
         {% do failures.append("Test 25b FAILED: NUMBER(15,2) exact match expected true, got " ~ result) %}
     {% endif %}
 
+    {# ── Test 26: NUMBER(38) single-argument precision and bare DECIMAL/NUMERIC
+       aliases also match Snowflake's elided bare NUMBER signature ── #}
+    {% set result = dbt_dataengineers_utils.has_matching_nodes(
+        all_nodes, "name", "ANALYTICS", "MY_SYNONYM_FUNC", "(NUMBER, NUMBER, NUMBER)"
+    ) %}
+    {% if result != true %}
+        {% do failures.append("Test 26 FAILED: NUMBER(38)/DECIMAL/NUMERIC vs bare NUMBER expected true, got " ~ result) %}
+    {% endif %}
+
+    {# ── Test 27: internal whitespace inside the precision parentheses
+       (e.g. "NUMBER( 38 , 0 )") must not block the default-precision match ── #}
+    {% set result = dbt_dataengineers_utils.has_matching_nodes(
+        all_nodes, "name", "ANALYTICS", "MY_WHITESPACE_PRECISION_FUNC", "(NUMBER)"
+    ) %}
+    {% if result != true %}
+        {% do failures.append("Test 27 FAILED: whitespace in NUMBER(38,0) vs bare NUMBER expected true, got " ~ result) %}
+    {% endif %}
+
     {# ── Report results ── #}
     {% if failures | length > 0 %}
         {% for f in failures %}
@@ -372,6 +411,6 @@
         {% endfor %}
         {{ exceptions.raise_compiler_error("has_matching_nodes: " ~ (failures | length) ~ " test(s) failed. See log above.") }}
     {% else %}
-        {% do log("has_matching_nodes: all 25 tests passed", info=True) %}
+        {% do log("has_matching_nodes: all 27 tests passed", info=True) %}
     {% endif %}
 {% endmacro %}
